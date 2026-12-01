@@ -66,9 +66,14 @@ export function parsearMovimiento(texto, ctx = {}) {
   }
   if (r.monto === null) {
     // Primer número suelto que no sea fecha (15/11), hora (10:30, 3pm) ni "el 18"
-    const re = new RegExp(`(?<![\\d/:])(?<!\\bel\\s)(?<!\\bdia\\s)${NUM}(\\s*mil\\b)?(?![\\d/:]|\\s*(?:am|pm|a\\.\\s?m|p\\.\\s?m|hrs?|horas|de\\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)))`);
-    const m = re.exec(n);
-    if (m) { r.monto = aNumero(m[1], !!m[2]); quitar(m); }
+    // (sin "lookbehind": los iPhone con iOS anterior a 16.4 no lo soportan)
+    const re = new RegExp(`${NUM}(\\s*mil\\b)?(?![\\d/:]|\\s*(?:am|pm|a\\.\\s?m|p\\.\\s?m|hrs?|horas|de\\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)))`, 'g');
+    let m;
+    while ((m = re.exec(n))) {
+      const antes = n.slice(0, m.index);
+      if (/[\d/:]$/.test(antes) || /\b(el|dia)\s$/.test(antes)) continue;
+      r.monto = aNumero(m[1], !!m[2]); quitar(m); break;
+    }
   }
   // Palabras de moneda sueltas
   const mMon = /\s(en\s+)?(dolares|dolar)\b/.exec(n);
