@@ -222,7 +222,11 @@ function manejar(req) {
     if (nombre && (!me.nombre || me.nombre === email.split('@')[0])) poner(M, { id: email, nombre: nombre, updatedAt: ahora.toISOString(), _srv: stamp });
 
     var cfg = leerConfig(ss);
-    if (req.accion === 'config' && me.rol === 'jefe') { guardarConfig(ss, req.config || {}); cfg = leerConfig(ss); }
+    if (req.accion === 'config' && me.rol === 'jefe') {
+      guardarConfig(ss, req.config || {}); cfg = leerConfig(ss);
+      // La hoja lleva el nombre del equipo (útil si tienes varios equipos)
+      if (cfg.nombreEquipo && cfg.nombreEquipo !== CONFIG_DEFECTO.nombreEquipo) { try { ss.rename(NOMBRE_LIBRO + ' · ' + cfg.nombreEquipo); } catch (e) { /* sin permiso: se deja igual */ } }
+    }
 
     var cambios = req.cambios || {};
     var correos = [];

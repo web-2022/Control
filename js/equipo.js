@@ -344,7 +344,28 @@ function comentar(id) {
 }
 
 // ---------------- Barra de estado del equipo ----------------
+/** Selector de equipos (cuando este dispositivo está en más de uno). */
+function selectorEquipos() {
+  const l = EQ.equipos();
+  if (l.length < 2) return '';
+  return `<div class="eq-equipos" role="tablist" aria-label="Cambiar de equipo">${l.map((e) => `<button class="eq-eqbtn ${e.activo ? 'activo' : ''}" data-equipo-id="${esc(e.id)}" role="tab" aria-selected="${e.activo}">${ic('equipo')}<span>${esc(e.nombre)}</span>${e.rol ? `<small>${esc(ROLES[e.rol] || '')}</small>` : e.estado === 'solicitud' ? '<small>en espera</small>' : ''}</button>`).join('')}
+    <a class="eq-eqmas" href="#/ajustes" title="Agregar o quitar equipos">${ic('mas2')}</a></div>`;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-equipo-id]');
+  if (!b || b.classList.contains('activo')) return;
+  await EQ.cambiarEquipo(b.dataset.equipoId);
+  const nombre = EQ.equipos().find((x) => x.activo)?.nombre || '';
+  toast(`Equipo: ${nombre}`);
+  // Si en este equipo no tiene panel o miembros, llevarlo a Mi día
+  const h = location.hash;
+  if ((h.startsWith('#/panel') && !EQ.veEquipo()) || (h.startsWith('#/miembros') && !EQ.esJefe())) location.hash = '#/midia';
+});
+
 function estadoSyncHtml() {
+  return selectorEquipos() + estadoSyncSolo();
+}
+function estadoSyncSolo() {
   const s = EQ.estadoEquipo();
   const txt = { ok: `Sincronizado ${hace(EQ.cfg().ultimaSync)}`, sync: 'Sincronizando…', pendiente: `${s.pendientes} cambios por subir`, reauth: 'Toca para reconectar con Google', offline: 'Sin conexión (se guardará al volver)', error: `Error: ${s.mensaje}` }[s.estado] || '';
   return txt ? `<button class="eq-sync eq-sync-${esc(s.estado)}" data-eq-sync>${ic('sync')} ${esc(txt)}</button>` : '';
@@ -443,7 +464,7 @@ export function vistaMiDia() {
       });
       el.querySelector('[data-cerrar-dia]').addEventListener('click', () => cerrarDia());
       // Lo nuevo que me asignaron queda "visto" al abrir Mi día
-      if ((nuevas.length || sugRecibidas.some((t) => !t.visto)) && document.visibilityState === 'visible') setTimeout(() => { for (const t of [...nuevas, ...sugRecibidas.filter((x) => !x.visto)]) EQ.guardarTarea({ id: t.id, visto: true }); }, 4000);
+      if ((nuevas.length || sugRecibidas.some((t) => !t.visto)) && document.visibilityState === 'visible') { const equipo = EQ.equipos().find((x) => x.activo)?.id; setTimeout(() => { if (EQ.equipos().find((x) => x.activo)?.id !== equipo) return; for (const t of [...nuevas, ...sugRecibidas.filter((x) => !x.visto)]) if (EQ.tarea(t.id)) EQ.guardarTarea({ id: t.id, visto: true }); }, 4000); }
       if (laborable && !ed.planIso && !abiertas.length) setTimeout(() => el.querySelector('#cap-midia')?.focus(), 200);
     },
   };
@@ -810,13 +831,22 @@ export function vistaUnirse(q = {}) {
 export function seccionAjustes() {
   const c = EQ.cfg();
   if (EQ.configurado()) {
-    return `<section class="tarjeta" id="aj-equipo"><h3>${ic('equipo')} Equipo en línea</h3>
-      <p>${EQ.activo() ? `Estás en <b>${esc(EQ.configEquipo().nombreEquipo)}</b> como <b>${esc(ROLES[EQ.miRol()] || '')}</b> (${esc(c.email || '')}).` : c.estado === 'solicitud' ? 'Tu solicitud está pendiente de aprobación.' : 'Conectando…'}</p>
+    const lista = EQ.equipos();
+    return `<section class="tarjeta" id="aj-equipo"><h3>${ic('equipo')} Equipos en línea</h3>
+      ${lista.map((e) => `<div class="cta-fila">
+        <span class="cta-info"><span>${e.activo ? '● ' : ''}<b>${esc(e.nombre)}</b> ${e.rol ? `<em class="rol rol-${esc(e.rol)}">${esc(ROLES[e.rol] || '')}</em>` : e.estado === 'solicitud' ? '<em class="rol">en espera</em>' : ''}</span><small>${e.activo ? 'En uso' : 'Toca “Usar” para cambiar'}</small></span>
+        ${e.activo ? '' : `<button class="btn btn-mini" data-equipo-id="${esc(e.id)}">Usar</button>`}
+      </div>`).join('')}
+      <p class="nota">${EQ.activo() ? `En uso: <b>${esc(EQ.configEquipo().nombreEquipo)}</b> como <b>${esc(ROLES[EQ.miRol()] || '')}</b> (${esc(c.email || '')}).` : c.estado === 'solicitud' ? 'Tu solicitud en este equipo está pendiente de aprobación.' : 'Conectando…'}</p>
       <div class="botones-rapidos">
         <a class="btn btn-mini" href="#/midia">Mi día</a>
         ${EQ.veEquipo() ? '<a class="btn btn-mini" href="#/panel">Panel del equipo</a>' : ''}
         ${EQ.esJefe() ? '<a class="btn btn-mini" href="#/miembros">Miembros y reglas</a>' : ''}
-        <button class="btn btn-mini" data-eq-salir>Salir del equipo en este dispositivo</button>
+      </div>
+      <div class="botones-rapidos">
+        <button class="btn btn-mini btn-pri" data-eq-crear>${ic('mas2')} Crear otro equipo (soy el jefe)</button>
+        <button class="btn btn-mini" data-eq-enlace>Unirme a otro equipo con un enlace</button>
+        <button class="btn btn-mini" data-eq-salir>Salir de “${esc(EQ.configEquipo().nombreEquipo)}” en este dispositivo</button>
       </div></section>`;
   }
   return `<section class="tarjeta" id="aj-equipo"><h3>${ic('equipo')} Equipo en línea</h3>
@@ -842,9 +872,9 @@ export function montarAjustes(el) {
     });
   });
   el.querySelector('[data-eq-salir]')?.addEventListener('click', async () => {
-    if (!await confirmar('¿Salir del equipo en este dispositivo? Los datos del equipo siguen en el servidor; puedes volver a entrar con el enlace.', 'Salir', true)) return;
+    if (!await confirmar(`¿Salir de “${EQ.configEquipo().nombreEquipo}” en este dispositivo? Los datos del equipo siguen en el servidor; puedes volver a entrar con el enlace.`, 'Salir', true)) return;
     await EQ.olvidar();
-    toast('Saliste del equipo en este dispositivo');
+    toast(EQ.configurado() ? `Saliste. Ahora estás en ${EQ.configEquipo().nombreEquipo}.` : 'Saliste del equipo en este dispositivo');
   });
 }
 
@@ -854,7 +884,7 @@ function asistenteCrear() {
   modal('Crear tu equipo', `
   <div class="form eq-asistente">
     ${conGoogle ? '' : '<div class="aviso aviso-rojo"><span>Primero conecta la app con tu cuenta de Google (Ajustes → Google).</span></div>'}
-    <p class="nota">Se crea un pequeño servidor gratuito en tu cuenta de Google (Apps Script) y una hoja <b>“Control – Equipo”</b> en tu Drive. Toma unos 3 minutos y se hace una sola vez.</p>
+    <p class="nota">Se crea un pequeño servidor gratuito en tu cuenta de Google (Apps Script) y una hoja <b>“Control – Equipo”</b> en tu Drive. Toma unos 3 minutos y se hace una vez por equipo. ${EQ.configurado() ? '<b>Cada equipo necesita su propio servidor:</b> crea un proyecto nuevo en script.new (no reutilices el del otro equipo).' : ''}</p>
     <ol class="eq-pasos">
       <li><b>Copia el código del servidor</b><br><button class="btn btn-mini" data-copiar-codigo>${ic('copiar')} Copiar código</button></li>
       <li><b>Abre Apps Script</b> con tu cuenta de Google: <a href="https://script.new" target="_blank" rel="noopener">script.new</a>. Borra lo que aparece, <b>pega</b> el código y guarda (Ctrl+S). Ponle de nombre “Control Equipo”.</li>
@@ -864,6 +894,7 @@ function asistenteCrear() {
       <li>Copia la <b>URL de la aplicación web</b> (termina en <code>/exec</code>) y pégala aquí:</li>
     </ol>
     <label class="campo campo-full"><span>URL de la aplicación web</span><input name="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
+    <label class="campo campo-full"><span>Nombre del equipo (lo verán todos; ej.: el cliente o proyecto)</span><input name="nombre" placeholder="Ej.: Proyecto Cliente B" maxlength="40"></label>
     <p class="nota rojo" data-msg></p>
     <div class="acciones-modal"><span class="sep"></span><button class="btn btn-pri" data-conectar ${conGoogle ? '' : 'disabled'}>Crear equipo</button></div>
   </div>`, (el, cerrar) => {
@@ -875,8 +906,12 @@ function asistenteCrear() {
       b.disabled = true; msg.textContent = 'Conectando… (la primera vez tarda unos segundos)';
       try {
         if (!G.tokenValido()) await G.pedirToken();
-        await EQ.conectar(el.querySelector('[name=url]').value);
+        const url = el.querySelector('[name=url]').value.trim();
+        if (EQ.tieneEquipo(url)) throw new Error('Esa URL es de un equipo que ya tienes. Para otro equipo crea un proyecto nuevo en script.new.');
+        await EQ.conectar(url);
         if (!EQ.activo()) throw new Error(EQ.cfg().estado === 'solicitud' ? 'Ese servidor ya tiene un jefe: quedaste como solicitud.' : 'No se pudo conectar');
+        const nombre = el.querySelector('[name=nombre]').value.trim();
+        if (nombre && EQ.esJefe()) EQ.guardarConfigEquipo({ nombreEquipo: nombre });
         cerrar();
         toast(EQ.esJefe() ? '¡Equipo creado! Ahora invita a tus ingenieros.' : 'Conectado al equipo', null, 6000);
         location.hash = EQ.esJefe() ? '#/miembros' : '#/midia';

@@ -812,3 +812,11 @@ em.defecto { font-style: normal; font-size: 11px; color: var(--acento); font-wei
 .eq-proyectos { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 0 14px; padding-bottom: 2px; }
 .eq-proy { flex: none; border: 1px solid var(--borde2); background: var(--sup); color: var(--txt2); font: 600 13px var(--fuente); padding: 6px 12px; border-radius: 999px; cursor: pointer; }
 .eq-proy.activo { background: var(--acento-suave); border-color: var(--acento); color: var(--acento); }
+/* Selector de equipos */
+.eq-equipos { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: -4px 0 12px; align-items: center; }
+.eq-eqbtn { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--borde2); background: var(--sup); color: var(--txt2); font: 600 13px var(--fuente); padding: 6px 12px; border-radius: var(--radio-s); cursor: pointer; }
+.eq-eqbtn .ic { width: 15px; height: 15px; }
+.eq-eqbtn small { font-weight: 500; color: var(--tenue); font-size: 11px; }
+.eq-eqbtn.activo { background: var(--acento-suave); border-color: var(--acento); color: var(--acento); }
+.eq-eqmas { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--radio-s); border: 1px dashed var(--borde2); color: var(--tenue); }
+.eq-eqmas .ic { width: 15px; height: 15px; }

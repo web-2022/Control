@@ -176,3 +176,7 @@ Cada ingeniero carga sus pendientes del día antes de la hora límite (9:00 por 
 - **Miembros** (`#/miembros`, solo jefe): invitar por enlace, aprobar solicitudes, roles (jefe / líder / ingeniero), líder de cada persona, hora límite, días laborables y correos.
 
 Servidor: `apps-script/Equipo.gs` en la cuenta de Google del jefe (Ajustes → Equipo en línea → *Crear mi equipo* guía la instalación). Cada llamada se identifica con la cuenta de Google verificada; los permisos se aplican en el servidor. Envía un correo a quien no cargó su plan, un resumen al jefe y a los líderes, y avisos de asignación (cuota gratuita de Gmail: 100 correos/día). Pensado para equipos de hasta ~30 personas.
+
+### Varios equipos (por ejemplo, uno por cliente)
+
+Ajustes → Equipos en línea → *Crear otro equipo*: cada equipo tiene su propio servidor (un proyecto nuevo en script.new), su hoja “Control – Equipo · Nombre” y su gente; los datos no se mezclan. En Mi día, Panel y Miembros aparece el selector de equipos para cambiar con un toque. Un ingeniero también puede estar en varios equipos (se une con cada enlace).

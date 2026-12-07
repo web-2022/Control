@@ -3,7 +3,9 @@
 // ingenieros) que se comparten a través del servidor del equipo
 // (apps-script/Equipo.gs, en el Drive del jefe).
 //
-// - Copia local en IndexedDB ("control-equipo"): funciona sin internet.
+// - Varios equipos (p. ej. uno por cliente): cada uno con su servidor,
+//   su copia local y su cola; se cambia de equipo con un toque.
+// - Copia local en IndexedDB: funciona sin internet.
 // - Los cambios esperan en una cola y se suben al sincronizar.
 // - Cada persona recibe solo lo que puede ver (lo decide el servidor).
 // ============================================================
@@ -12,8 +14,7 @@ import * as store from './store.js';
 import { uid, nowIso, hoy, debounce, fechaLocal, pad } from './util.js';
 
 const TABLAS = ['tareas', 'miembros', 'planes'];
-const CLAVE = 'control.equipo';
-const CLAVE_COLA = 'control.equipo.cola';
+const REG = 'control.equipos';          // { activo, lista: [{ id, url, db, nombre }] }
 const datos = Object.fromEntries(TABLAS.map((t) => [t, new Map()]));
 const oyentes = new Set();
 let db = null;
@@ -21,13 +22,40 @@ let estado = 'sin'; // sin | ok | sync | solicitud | inactivo | reauth | offline
 let mensaje = '';
 let enCurso = null;
 
-// ---------------- Configuración local ----------------
-export function cfg() { try { return JSON.parse(localStorage.getItem(CLAVE) || '{}'); } catch { return {}; } }
-function guardarCfg(c) { localStorage.setItem(CLAVE, JSON.stringify({ ...cfg(), ...c })); }
-const cola = () => { try { return JSON.parse(localStorage.getItem(CLAVE_COLA) || '{}'); } catch { return {}; } };
-const guardarCola = (o) => localStorage.setItem(CLAVE_COLA, JSON.stringify(o));
+// ---------------- Registro de equipos ----------------
+const leerJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch { return d; } };
+const registro = () => leerJSON(REG, { activo: '', lista: [] });
+const guardarRegistro = (r) => localStorage.setItem(REG, JSON.stringify(r));
+(function migrar() {
+  // Versión anterior: un solo equipo en "control.equipo" y la base "control-equipo"
+  if (localStorage.getItem(REG)) return;
+  const viejo = leerJSON('control.equipo', null);
+  if (!viejo?.url) { guardarRegistro({ activo: '', lista: [] }); return; }
+  localStorage.setItem('control.equipo.e1', JSON.stringify(viejo));
+  localStorage.setItem('control.equipo.cola.e1', localStorage.getItem('control.equipo.cola') || '{}');
+  localStorage.removeItem('control.equipo'); localStorage.removeItem('control.equipo.cola');
+  guardarRegistro({ activo: 'e1', lista: [{ id: 'e1', url: viejo.url, db: 'control-equipo', nombre: viejo.config?.nombreEquipo || 'Mi equipo' }] });
+})();
+const actual = () => { const r = registro(); return r.lista.find((e) => e.id === r.activo) || null; };
+const idActual = () => actual()?.id || '';
 
-export const configurado = () => !!cfg().url;
+// ---------------- Configuración local (del equipo activo, o del indicado) ----------------
+export function cfg(id = idActual()) { return id ? leerJSON(`control.equipo.${id}`, {}) : {}; }
+function guardarCfg(c, id = idActual()) { if (id) localStorage.setItem(`control.equipo.${id}`, JSON.stringify({ ...cfg(id), ...c })); }
+const cola = (id = idActual()) => (id ? leerJSON(`control.equipo.cola.${id}`, {}) : {});
+const guardarCola = (o, id = idActual()) => { if (id) localStorage.setItem(`control.equipo.cola.${id}`, JSON.stringify(o)); };
+
+/** Equipos de este dispositivo, para el selector. */
+export function equipos() {
+  const r = registro();
+  return r.lista.map((e) => {
+    const c = cfg(e.id);
+    return { id: e.id, url: e.url, nombre: c.config?.nombreEquipo || e.nombre || 'Equipo', rol: c.rol || '', estado: c.estado || '', activo: e.id === r.activo };
+  });
+}
+export const tieneEquipo = (url) => registro().lista.some((e) => e.url === (url || '').trim());
+
+export const configurado = () => !!actual() && !!cfg().url;
 export const activo = () => configurado() && cfg().estado === 'activo';
 export const miEmail = () => (cfg().email || store.config().googleEmail || '').toLowerCase();
 export const miRol = () => (activo() ? cfg().rol || 'ingeniero' : '');
@@ -43,7 +71,7 @@ function ponerEstado(e, m = '') { estado = e; mensaje = m; emitir('estado'); }
 // ---------------- IndexedDB ----------------
 function abrir() {
   return new Promise((ok, mal) => {
-    const r = indexedDB.open('control-equipo', 1);
+    const r = indexedDB.open(actual()?.db || 'control-equipo', 1);
     r.onupgradeneeded = () => { for (const t of TABLAS) if (!r.result.objectStoreNames.contains(t)) r.result.createObjectStore(t, { keyPath: 'id' }); };
     r.onsuccess = () => ok(r.result);
     r.onerror = () => mal(r.error);
@@ -68,12 +96,30 @@ function normalizar(t, r) {
   return o;
 }
 
-export async function iniciarEquipo() {
-  if (!configurado()) return;
+async function cargarActual() {
+  for (const t of TABLAS) datos[t].clear();
+  if (db) { try { db.close(); } catch { /* */ } db = null; }
+  if (!configurado()) { estado = 'sin'; return; }
   db = await abrir();
   for (const t of TABLAS) for (const r of await idbTodos(t)) datos[t].set(r.id, r);
   estado = cfg().estado === 'activo' ? 'ok' : cfg().estado || 'sin';
+  configPorEnviar = null;
+}
+
+export async function iniciarEquipo() {
+  if (!configurado()) return;
+  await cargarActual();
   programar();
+}
+
+/** Cambia el equipo activo (los datos de cada equipo quedan separados). */
+export async function cambiarEquipo(id) {
+  const r = registro();
+  if (!r.lista.some((e) => e.id === id) || r.activo === id) return;
+  r.activo = id; guardarRegistro(r);
+  await cargarActual();
+  emitir('cambio');
+  Promise.resolve(enCurso).finally(() => sincronizarEquipo());
 }
 
 // ---------------- Lectura ----------------
@@ -178,6 +224,8 @@ function encolar(t, r) { const o = cola(); o[`${t}:${r.id}`] = r.updatedAt; guar
 
 export async function guardarTarea(cambios) {
   const previo = cambios.id ? datos.tareas.get(cambios.id) : null;
+  // Un cambio parcial a una tarea que no está en este equipo (p. ej. se cambió de equipo) se ignora
+  if (cambios.id && !previo && !cambios.titulo) return null;
   const ahora = nowIso();
   const r = { estado: 'pendiente', avance: 0, comentarios: [], prioridad: 'media', asignadoA: miEmail(), creadoPor: miEmail(), ...(previo || {}), ...cambios, updatedAt: ahora };
   if (!r.id) r.id = uid();
@@ -234,28 +282,53 @@ export function guardarConfigEquipo(c) {
 
 // ---------------- Conexión ----------------
 /** Conecta este dispositivo a un servidor de equipo (URL /exec). */
+/** Conecta este dispositivo a un servidor de equipo (URL /exec). Si es nuevo, se agrega como otro equipo. */
 export async function conectar(url) {
   url = (url || '').trim();
   if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url)) throw new Error('La dirección debe ser la URL de Apps Script que termina en /exec');
-  if (cfg().url && cfg().url !== url) await olvidar(false);
-  guardarCfg({ url, cursor: 0, huella: '', estado: 'conectando' });
-  if (!db) db = await abrir();
-  const r = await sincronizarEquipo({ lanzar: true });
-  programar();
-  return r;
+  const r = registro();
+  const ya = r.lista.find((e) => e.url === url);
+  const previo = r.activo;
+  let id = ya?.id;
+  if (!ya) {
+    id = 'e' + Date.now().toString(36);
+    r.lista.push({ id, url, db: `control-equipo-${id}`, nombre: 'Equipo' });
+    guardarCfg({ url, cursor: 0, huella: '', estado: 'conectando' }, id);
+  }
+  r.activo = id; guardarRegistro(r);
+  await Promise.resolve(enCurso).catch(() => {});
+  await cargarActual();
+  emitir('cambio');
+  try {
+    const res = await sincronizarEquipo({ lanzar: true });
+    programar();
+    return res;
+  } catch (e) {
+    if (!ya) { await olvidar(false); if (previo) await cambiarEquipo(previo); } // dirección equivocada: no dejar un equipo roto
+    throw e;
+  }
 }
-/** Desconecta el equipo de este dispositivo (los datos siguen en el servidor). */
+/** Saca el equipo activo de este dispositivo (los datos siguen en el servidor). Pasa al siguiente equipo si hay. */
 export async function olvidar(avisar = true) {
-  localStorage.removeItem(CLAVE); localStorage.removeItem(CLAVE_COLA);
-  if (db) for (const t of TABLAS) { await idbBorrar(t, [...datos[t].keys()]); datos[t].clear(); }
-  estado = 'sin';
+  const e = actual();
+  if (!e) return;
+  localStorage.removeItem(`control.equipo.${e.id}`); localStorage.removeItem(`control.equipo.cola.${e.id}`);
+  for (const t of TABLAS) datos[t].clear();
+  if (db) { try { db.close(); } catch { /* */ } db = null; }
+  try { indexedDB.deleteDatabase(e.db); } catch { /* */ }
+  const r = registro();
+  r.lista = r.lista.filter((x) => x.id !== e.id);
+  r.activo = r.lista[0]?.id || '';
+  guardarRegistro(r);
+  await cargarActual();
+  if (configurado()) sincronizarEquipo();
   if (avisar) emitir('cambio');
 }
 
-async function llamar(cuerpo) {
+async function llamar(url, cuerpo) {
   const token = G.tokenActual();
   if (!token) { const e = new Error('Reconecta con Google'); e.reauth = true; throw e; }
-  const resp = await fetch(cfg().url, {
+  const resp = await fetch(url, {
     method: 'POST', redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // sin "preflight" (Apps Script no lo admite)
     body: JSON.stringify({ ...cuerpo, token, nombre: store.config().googleNombre || store.config().miNombre || '' }),
@@ -275,6 +348,8 @@ export function sincronizarEquipo(op = {}) {
 
 async function _sync({ lanzar = false } = {}) {
   if (!configurado()) return null;
+  const id = idActual();
+  const url = cfg(id).url;
   if (!navigator.onLine) { ponerEstado('offline', 'Sin conexión'); return null; }
   if (!G.tokenValido()) { ponerEstado('reauth', 'Reconecta con Google'); if (lanzar) { const e = new Error('Primero inicia sesión con Google'); e.reauth = true; throw e; } return null; }
   ponerEstado('sync', 'Sincronizando equipo…');
@@ -288,24 +363,27 @@ async function _sync({ lanzar = false } = {}) {
   const enviados = { ...c };
   try {
     const conf = configPorEnviar; configPorEnviar = null;
-    const res = await llamar({ accion: conf ? 'config' : 'sync', config: conf || undefined, cursor: cfg().cursor || 0, huella: cfg().huella || '', cambios });
-    guardarCfg({ email: res.email, estado: res.estado });
+    const res = await llamar(url, { accion: conf ? 'config' : 'sync', config: conf || undefined, cursor: cfg(id).cursor || 0, huella: cfg(id).huella || '', cambios });
+    guardarCfg({ email: res.email, estado: res.estado }, id);
+    if (idActual() !== id) return res; // cambió de equipo mientras tanto: no mezclar datos
     if (res.estado !== 'activo') {
       ponerEstado(res.estado, res.estado === 'solicitud' ? 'Esperando aprobación del jefe' : 'Tu acceso al equipo está desactivado');
       emitir('cambio');
       return res;
     }
     // Quitar de la cola lo que se subió (si no cambió mientras tanto)
-    const ahora = cola();
+    const ahora = cola(id);
     for (const [k, v] of Object.entries(enviados)) if (ahora[k] === v) delete ahora[k];
-    guardarCola(ahora);
+    guardarCola(ahora, id);
     await aplicar(res);
-    guardarCfg({ cursor: res.cursor, huella: res.huella, rol: res.rol, nombre: res.nombre, config: res.config, libroUrl: res.libroUrl || cfg().libroUrl || '', ultimaSync: nowIso() });
+    guardarCfg({ cursor: res.cursor, huella: res.huella, rol: res.rol, nombre: res.nombre, config: res.config, libroUrl: res.libroUrl || cfg(id).libroUrl || '', ultimaSync: nowIso() }, id);
+    const reg = registro(); const ent = reg.lista.find((e) => e.id === id);
+    if (ent && res.config?.nombreEquipo && ent.nombre !== res.config.nombreEquipo) { ent.nombre = res.config.nombreEquipo; guardarRegistro(reg); }
     ponerEstado(Object.keys(cola()).length ? 'pendiente' : 'ok');
     emitir('cambio');
     return res;
   } catch (e) {
-    if (e.reauth) ponerEstado('reauth', e.message); else ponerEstado('error', e.message);
+    if (idActual() === id) { if (e.reauth) ponerEstado('reauth', e.message); else ponerEstado('error', e.message); }
     if (lanzar) throw e;
     return null;
   }
