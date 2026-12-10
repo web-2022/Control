@@ -783,7 +783,7 @@ function editarMiembro(id, op = {}) {
 // ============================================================
 export function vistaUnirse(q = {}) {
   // Recordar la invitación: si instala la app o entra con Google desde otra pantalla, se retoma sola
-  if (q.u) localStorage.setItem('control.invitacion', JSON.stringify({ u: q.u, j: q.j || '' }));
+  if (q.u) localStorage.setItem('control.invitacion', JSON.stringify({ u: q.u, e: q.e || '', j: q.j || '' }));
   const url = q.u || '';
   const jefe = q.j || 'Tu jefe';
   const logueado = store.config().modo === 'google' && store.config().googleEmail;
@@ -811,7 +811,7 @@ export function vistaUnirse(q = {}) {
             else await G.pedirToken();
           }
           msg.textContent = 'Conectando con el equipo…';
-          await EQ.conectar(url);
+          await EQ.conectar(url, q.e || '');
           localStorage.removeItem('control.invitacion');
           localStorage.setItem('control.iniciado', '1');
           location.hash = EQ.activo() ? (EQ.veEquipo() ? '#/panel' : '#/midia') : '#/midia';
@@ -857,7 +857,7 @@ export function seccionAjustes() {
     </div></section>`;
 }
 export function montarAjustes(el) {
-  el.querySelector('[data-eq-crear]')?.addEventListener('click', asistenteCrear);
+  el.querySelector('[data-eq-crear]')?.addEventListener('click', () => (EQ.urlServidorJefe() ? crearRapido() : asistenteCrear()));
   el.querySelector('[data-eq-enlace]')?.addEventListener('click', () => {
     modal('Unirme con un enlace', `<form class="form"><label class="campo campo-full"><span>Pega el enlace que te enviaron</span><input name="enlace" required autofocus></label>
       <div class="acciones-modal"><span class="sep"></span><button class="btn btn-pri">Continuar</button></div></form>`, (m, cerrar) => {
@@ -878,13 +878,71 @@ export function montarAjustes(el) {
   });
 }
 
+/** Otro equipo en el mismo servidor: solo el nombre. */
+function crearRapido() {
+  modal('Crear otro equipo', `<form class="form">
+    <p class="nota">Se crea al instante, con su propia hoja en tu Drive y su propia gente. No hay que volver a Apps Script.</p>
+    <label class="campo campo-full"><span>Nombre del equipo (ej.: el cliente o el proyecto)</span><input name="nombre" required autofocus maxlength="40" placeholder="Ej.: Cliente B – Proyecto Norte"></label>
+    <p class="nota rojo" data-msg></p>
+    <div class="acciones-modal"><span class="sep"></span><button class="btn btn-pri">Crear equipo</button></div>
+  </form>`, (el, cerrar) => {
+    el.querySelector('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const b = e.target.querySelector('.btn-pri'), msg = el.querySelector('[data-msg]');
+      const nombre = leerForm(e.target).nombre.trim();
+      b.disabled = true; msg.textContent = 'Creando…';
+      try {
+        await EQ.crearOtroEquipo(nombre);
+        cerrar();
+        toast(`¡Equipo “${nombre}” creado! Ahora agrega o invita a su gente.`, null, 6000);
+        location.hash = '#/miembros';
+      } catch (err) {
+        b.disabled = false; msg.textContent = '';
+        if (err.actualizar) { cerrar(); actualizarServidor(nombre); } else msg.textContent = err.message;
+      }
+    });
+  });
+}
+
+/** Una sola vez: actualizar el código del servidor (la URL y los equipos no cambian). */
+function actualizarServidor(nombre) {
+  modal('Actualiza tu servidor (una sola vez)', `<div class="form eq-asistente">
+    <p class="nota">Tu servidor del equipo es de la versión anterior, que maneja un solo equipo. Actualízalo <b>una vez</b> (1 minuto) y desde ahí crearás equipos solo con el nombre. <b>No cambia la dirección</b>, no se pierde nada y no hay que volver a invitar a nadie.</p>
+    <ol class="eq-pasos">
+      <li><button class="btn btn-mini" data-copiar-codigo>${ic('copiar')} Copiar código nuevo</button></li>
+      <li>Abre <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> y entra a tu proyecto <b>“Control Equipo”</b>.</li>
+      <li>Borra todo el código, <b>pega</b> el nuevo y guarda (Ctrl+S).</li>
+      <li><b>Implementar → Administrar implementaciones</b> → el lápiz ✏️ → en <b>Versión</b> elige <b>“Nueva versión”</b> → <b>Implementar</b>. (Si pide autorizar, Permitir.)</li>
+    </ol>
+    <p class="nota rojo" data-msg></p>
+    <div class="acciones-modal"><span class="sep"></span><button class="btn btn-pri" data-listo>Ya lo actualicé: crear “${esc(nombre)}”</button></div>
+  </div>`, (el, cerrar) => {
+    el.querySelector('[data-copiar-codigo]').onclick = async () => {
+      try { const r = await fetch('apps-script/Equipo.gs', { cache: 'no-store' }); copiar(await r.text()); } catch { toast('No se pudo leer el código. Revisa tu conexión.'); }
+    };
+    el.querySelector('[data-listo]').onclick = async (e) => {
+      const b = e.currentTarget, msg = el.querySelector('[data-msg]');
+      b.disabled = true; msg.textContent = 'Creando…';
+      try {
+        await EQ.crearOtroEquipo(nombre);
+        cerrar();
+        toast(`¡Equipo “${nombre}” creado! Ahora agrega o invita a su gente.`, null, 6000);
+        location.hash = '#/miembros';
+      } catch (err) {
+        b.disabled = false;
+        msg.textContent = err.actualizar ? 'Todavía responde la versión anterior. Revisa que elegiste “Nueva versión” al implementar.' : err.message;
+      }
+    };
+  }, { ancho: 'ancho' });
+}
+
 /** Asistente para que el jefe cree el servidor del equipo. */
 function asistenteCrear() {
   const conGoogle = store.config().modo === 'google' && store.config().googleEmail;
   modal('Crear tu equipo', `
   <div class="form eq-asistente">
     ${conGoogle ? '' : '<div class="aviso aviso-rojo"><span>Primero conecta la app con tu cuenta de Google (Ajustes → Google).</span></div>'}
-    <p class="nota">Se crea un pequeño servidor gratuito en tu cuenta de Google (Apps Script) y una hoja <b>“Control – Equipo”</b> en tu Drive. Toma unos 3 minutos y se hace una vez por equipo. ${EQ.configurado() ? '<b>Cada equipo necesita su propio servidor:</b> crea un proyecto nuevo en script.new (no reutilices el del otro equipo).' : ''}</p>
+    <p class="nota">Se crea un pequeño servidor gratuito en tu cuenta de Google (Apps Script) y una hoja <b>“Control – Equipo”</b> en tu Drive. Toma unos 3 minutos y se hace una vez por equipo. </p>
     <ol class="eq-pasos">
       <li><b>Copia el código del servidor</b><br><button class="btn btn-mini" data-copiar-codigo>${ic('copiar')} Copiar código</button></li>
       <li><b>Abre Apps Script</b> con tu cuenta de Google: <a href="https://script.new" target="_blank" rel="noopener">script.new</a>. Borra lo que aparece, <b>pega</b> el código y guarda (Ctrl+S). Ponle de nombre “Control Equipo”.</li>
@@ -907,7 +965,7 @@ function asistenteCrear() {
       try {
         if (!G.tokenValido()) await G.pedirToken();
         const url = el.querySelector('[name=url]').value.trim();
-        if (EQ.tieneEquipo(url)) throw new Error('Esa URL es de un equipo que ya tienes. Para otro equipo crea un proyecto nuevo en script.new.');
+        if (EQ.tieneEquipo(url)) throw new Error('Esa URL es de un equipo que ya tienes. Para otro equipo usa “Crear otro equipo” en Ajustes.');
         await EQ.conectar(url);
         if (!EQ.activo()) throw new Error(EQ.cfg().estado === 'solicitud' ? 'Ese servidor ya tiene un jefe: quedaste como solicitud.' : 'No se pudo conectar');
         const nombre = el.querySelector('[name=nombre]').value.trim();

@@ -182,8 +182,8 @@ async function iniciar() {
   // Invitación pendiente (abrió el enlace, pero instaló la app o entró con Google por otro lado)
   try {
     const inv = JSON.parse(localStorage.getItem('control.invitacion') || 'null');
-    if (inv?.u && !EQ.tieneEquipo(inv.u) && !location.hash.startsWith('#/unirse')) location.hash = `#/unirse?u=${encodeURIComponent(inv.u)}&j=${encodeURIComponent(inv.j || '')}`;
-    if (inv?.u && EQ.tieneEquipo(inv.u)) localStorage.removeItem('control.invitacion');
+    if (inv?.u && !EQ.tieneEquipo(inv.u, inv.e) && !location.hash.startsWith('#/unirse')) location.hash = `#/unirse?u=${encodeURIComponent(inv.u)}${inv.e ? `&e=${encodeURIComponent(inv.e)}` : ''}&j=${encodeURIComponent(inv.j || '')}`;
+    if (inv?.u && EQ.tieneEquipo(inv.u, inv.e)) localStorage.removeItem('control.invitacion');
   } catch { /* */ }
   // Precargar Google para que "reconectar" abra su ventana al primer toque
   if (cfg.modo === 'google' && G.configurado()) G.cargarGIS().catch(() => {});

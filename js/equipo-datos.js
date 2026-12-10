@@ -14,7 +14,7 @@ import * as store from './store.js';
 import { uid, nowIso, hoy, debounce, fechaLocal, pad } from './util.js';
 
 const TABLAS = ['tareas', 'miembros', 'planes'];
-const REG = 'control.equipos';          // { activo, lista: [{ id, url, db, nombre }] }
+const REG = 'control.equipos';          // { activo, lista: [{ id, url, eq, db, nombre }] }  (eq: equipo dentro del servidor; '' = principal)
 const datos = Object.fromEntries(TABLAS.map((t) => [t, new Map()]));
 const oyentes = new Set();
 let db = null;
@@ -50,10 +50,11 @@ export function equipos() {
   const r = registro();
   return r.lista.map((e) => {
     const c = cfg(e.id);
-    return { id: e.id, url: e.url, nombre: c.config?.nombreEquipo || e.nombre || 'Equipo', rol: c.rol || '', estado: c.estado || '', activo: e.id === r.activo };
+    return { id: e.id, url: e.url, eq: e.eq || '', nombre: c.config?.nombreEquipo || e.nombre || 'Equipo', rol: c.rol || '', estado: c.estado || '', activo: e.id === r.activo };
   });
 }
-export const tieneEquipo = (url) => registro().lista.some((e) => e.url === (url || '').trim());
+const mismo = (e, url, eq) => e.url === (url || '').trim() && (e.eq || '') === (eq || '');
+export const tieneEquipo = (url, eq = '') => registro().lista.some((e) => mismo(e, url, eq));
 
 export const configurado = () => !!actual() && !!cfg().url;
 export const activo = () => configurado() && cfg().estado === 'activo';
@@ -283,16 +284,16 @@ export function guardarConfigEquipo(c) {
 // ---------------- Conexión ----------------
 /** Conecta este dispositivo a un servidor de equipo (URL /exec). */
 /** Conecta este dispositivo a un servidor de equipo (URL /exec). Si es nuevo, se agrega como otro equipo. */
-export async function conectar(url) {
-  url = (url || '').trim();
+export async function conectar(url, eq = '') {
+  url = (url || '').trim(); eq = (eq || '').trim();
   if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url)) throw new Error('La dirección debe ser la URL de Apps Script que termina en /exec');
   const r = registro();
-  const ya = r.lista.find((e) => e.url === url);
+  const ya = r.lista.find((e) => mismo(e, url, eq));
   const previo = r.activo;
   let id = ya?.id;
   if (!ya) {
     id = 'e' + Date.now().toString(36);
-    r.lista.push({ id, url, db: `control-equipo-${id}`, nombre: 'Equipo' });
+    r.lista.push({ id, url, eq, db: `control-equipo-${id}`, nombre: 'Equipo' });
     guardarCfg({ url, cursor: 0, huella: '', estado: 'conectando' }, id);
   }
   r.activo = id; guardarRegistro(r);
@@ -350,6 +351,7 @@ async function _sync({ lanzar = false } = {}) {
   if (!configurado()) return null;
   const id = idActual();
   const url = cfg(id).url;
+  const eq = actual()?.eq || '';
   if (!navigator.onLine) { ponerEstado('offline', 'Sin conexión'); return null; }
   if (!G.tokenValido()) { ponerEstado('reauth', 'Reconecta con Google'); if (lanzar) { const e = new Error('Primero inicia sesión con Google'); e.reauth = true; throw e; } return null; }
   ponerEstado('sync', 'Sincronizando equipo…');
@@ -363,7 +365,7 @@ async function _sync({ lanzar = false } = {}) {
   const enviados = { ...c };
   try {
     const conf = configPorEnviar; configPorEnviar = null;
-    const res = await llamar(url, { accion: conf ? 'config' : 'sync', config: conf || undefined, cursor: cfg(id).cursor || 0, huella: cfg(id).huella || '', cambios });
+    const res = await llamar(url, { equipo: eq || undefined, accion: conf ? 'config' : 'sync', config: conf || undefined, cursor: cfg(id).cursor || 0, huella: cfg(id).huella || '', cambios });
     guardarCfg({ email: res.email, estado: res.estado }, id);
     if (idActual() !== id) return res; // cambió de equipo mientras tanto: no mezclar datos
     if (res.estado !== 'activo') {
@@ -430,8 +432,25 @@ function programar() {
   window.addEventListener('online', () => configurado() && sincronizarEquipo());
 }
 
-/** Enlace de invitación para compartir por WhatsApp/correo. */
+/** Enlace de invitación para compartir por WhatsApp/correo (lleva al equipo activo). */
 export function enlaceInvitacion() {
   const base = location.origin + location.pathname;
-  return `${base}#/unirse?u=${encodeURIComponent(cfg().url || '')}&j=${encodeURIComponent((nombreDe(miEmail()) || '').split(' ')[0])}`;
+  const eq = actual()?.eq || '';
+  return `${base}#/unirse?u=${encodeURIComponent(cfg().url || '')}${eq ? `&e=${encodeURIComponent(eq)}` : ''}&j=${encodeURIComponent((nombreDe(miEmail()) || '').split(' ')[0])}`;
 }
+
+/**
+ * Crea otro equipo en el mismo servidor del equipo donde soy jefe (sin volver a Apps Script).
+ * Si el servidor es de la versión anterior, lanza un error con .actualizar = true.
+ */
+export async function crearOtroEquipo(nombre) {
+  const r = registro();
+  const base = r.lista.find((e) => e.id === r.activo && cfg(e.id).rol === 'jefe') || r.lista.find((e) => cfg(e.id).rol === 'jefe');
+  if (!base) { const e = new Error('Primero crea tu equipo (necesitas ser jefe de uno)'); e.sinServidor = true; throw e; }
+  if (!G.tokenValido()) await G.pedirToken();
+  const res = await llamar(base.url, { accion: 'crearEquipo', nombreEquipo: nombre });
+  if (!res.equipoCreado) { const e = new Error('Tu servidor del equipo es de la versión anterior y hay que actualizarlo una vez.'); e.actualizar = true; e.url = base.url; throw e; }
+  await conectar(base.url, res.equipoCreado);
+  return res.equipoCreado;
+}
+export const urlServidorJefe = () => { const r = registro(); return (r.lista.find((e) => cfg(e.id).rol === 'jefe') || {}).url || ''; };

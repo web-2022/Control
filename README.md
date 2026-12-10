@@ -179,4 +179,6 @@ Servidor: `apps-script/Equipo.gs` en la cuenta de Google del jefe (Ajustes → E
 
 ### Varios equipos (por ejemplo, uno por cliente)
 
-Ajustes → Equipos en línea → *Crear otro equipo*: cada equipo tiene su propio servidor (un proyecto nuevo en script.new), su hoja “Control – Equipo · Nombre” y su gente; los datos no se mezclan. En Mi día, Panel y Miembros aparece el selector de equipos para cambiar con un toque. Un ingeniero también puede estar en varios equipos (se une con cada enlace).
+Un solo servidor maneja todos tus equipos. Ajustes → Equipos en línea → *Crear otro equipo* → escribes el nombre y listo: se crea su hoja “Control – Equipo · Nombre” y su enlace de invitación propio. Los datos de cada equipo no se mezclan. En Mi día, Panel y Miembros aparece el selector de equipos. Un ingeniero puede estar en varios equipos (se une con cada enlace).
+
+Si tu servidor se instaló antes de esta versión, la app te pide actualizarlo una sola vez (pegar el código nuevo e *Implementar → Administrar implementaciones → Nueva versión*); la dirección no cambia y no hay que volver a invitar a nadie.

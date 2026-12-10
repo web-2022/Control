@@ -19,9 +19,14 @@
  *      Autoriza los permisos y copia la URL que termina en /exec.
  *   4. En la app pega esa URL. La primera persona que se conecta
  *      queda como jefe; la hoja y el recordatorio de las 9:00 se crean solos.
+ *
+ *  VARIOS EQUIPOS (p. ej. uno por cliente): este mismo servidor los maneja.
+ *  En la app: Ajustes → Equipos en línea → "Crear otro equipo". Cada equipo
+ *  tiene su propia hoja "Control – Equipo · Nombre" y su propia gente.
  * ============================================================
  */
 
+var VERSION_SERVIDOR = 2; // 2: varios equipos en un servidor
 var CLIENT_ID = '906324648663-96a20bdnhr0sq2vsfnjuptovd0v5ee39.apps.googleusercontent.com';
 var TZ = 'America/Lima';
 var URL_APP = 'https://web-2022.github.io/Control/';
@@ -75,25 +80,60 @@ function verificar(token) {
   return email;
 }
 
-// ---------------- Libro y hojas ----------------
-function libro() {
+// ---------------- Libros (uno por equipo) y hojas ----------------
+/** Equipos adicionales de este servidor: { id: { libroId, nombre, creado } }. El primero es "principal". */
+function equiposExtra() { return parsear(PropertiesService.getScriptProperties().getProperty('EQUIPOS'), {}); }
+function guardarEquiposExtra(o) { PropertiesService.getScriptProperties().setProperty('EQUIPOS', JSON.stringify(o)); }
+
+function crearLibro(nombre) {
+  var ss = SpreadsheetApp.create(nombre);
+  var primera = ss.getSheets()[0];
+  Object.keys(HOJAS).forEach(function (t, i) {
+    var h = i === 0 ? primera.setName(HOJAS[t]) : ss.insertSheet(HOJAS[t]);
+    h.getRange(1, 1, h.getMaxRows(), Math.max(COLS[t].length, 1)).setNumberFormat('@'); // todo como texto (fechas sin convertir)
+    h.getRange(1, 1, 1, COLS[t].length).setValues([COLS[t]]).setFontWeight('bold');
+    h.setFrozenRows(1);
+  });
+  instalarActivador();
+  return ss;
+}
+
+/** Libro del equipo indicado ("principal" = el primero de este servidor). */
+function libro(eqId) {
+  eqId = eqId || 'principal';
+  if (eqId !== 'principal') {
+    var e = equiposExtra()[eqId];
+    if (!e) throw new Error('equipo: ese equipo ya no existe en este servidor');
+    return SpreadsheetApp.openById(e.libroId);
+  }
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty('LIBRO_ID');
   var ss = null;
-  if (id) { try { ss = SpreadsheetApp.openById(id); } catch (e) { ss = null; } }
+  if (id) { try { ss = SpreadsheetApp.openById(id); } catch (e2) { ss = null; } }
   if (!ss) {
-    ss = SpreadsheetApp.create(NOMBRE_LIBRO);
+    ss = crearLibro(NOMBRE_LIBRO);
     props.setProperty('LIBRO_ID', ss.getId());
-    var primera = ss.getSheets()[0];
-    Object.keys(HOJAS).forEach(function (t, i) {
-      var h = i === 0 ? primera.setName(HOJAS[t]) : ss.insertSheet(HOJAS[t]);
-      h.getRange(1, 1, h.getMaxRows(), Math.max(COLS[t].length, 1)).setNumberFormat('@'); // todo como texto (fechas sin convertir)
-      h.getRange(1, 1, 1, COLS[t].length).setValues([COLS[t]]).setFontWeight('bold');
-      h.setFrozenRows(1);
-    });
-    instalarActivador();
   }
   return ss;
+}
+
+/** Crea otro equipo en este servidor (solo el dueño del servidor, es decir, el jefe que lo instaló). */
+function crearEquipo(email, nombreEquipo) {
+  var dueno = '';
+  try { dueno = String(Session.getEffectiveUser().getEmail() || '').toLowerCase(); } catch (e) { dueno = ''; }
+  if (dueno && dueno !== email) throw new Error('Solo ' + dueno + ' (dueño de este servidor) puede crear equipos aquí');
+  if (!dueno) { // respaldo: debe ser jefe del equipo principal
+    var M0 = leer(libro('principal'), 'miembros');
+    if (!M0.fila[email] || M0.fila[email].rol !== 'jefe') throw new Error('Solo el jefe puede crear equipos');
+  }
+  nombreEquipo = String(nombreEquipo || 'Nuevo equipo').slice(0, 40);
+  var ss = crearLibro(NOMBRE_LIBRO + ' · ' + nombreEquipo);
+  guardarConfig(ss, { nombreEquipo: nombreEquipo });
+  var id = 'eq' + new Date().getTime().toString(36);
+  var eqs = equiposExtra();
+  eqs[id] = { libroId: ss.getId(), nombre: nombreEquipo, creado: new Date().toISOString() };
+  guardarEquiposExtra(eqs);
+  return id;
 }
 
 function hoja(ss, t) {
@@ -199,7 +239,8 @@ function manejar(req) {
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
-    var ss = libro();
+    if (req.accion === 'crearEquipo') return { equipoCreado: crearEquipo(email, req.nombreEquipo), version: VERSION_SERVIDOR };
+    var ss = libro(req.equipo);
     var M = leer(ss, 'miembros');
     var ahora = new Date();
     var stamp = ahora.getTime();
@@ -316,7 +357,7 @@ function manejar(req) {
     var miembros = M.filas.filter(function (m) { return me.rol === 'jefe' || m.estado === 'activo'; }).map(limpiar);
 
     return {
-      estado: 'activo', email: email, rol: me.rol, nombre: (M.fila[email] || me).nombre,
+      estado: 'activo', email: email, rol: me.rol, nombre: (M.fila[email] || me).nombre, version: VERSION_SERVIDOR,
       cursor: new Date().getTime(), huella: huella, completo: cursor === 0,
       config: cfg, miembros: miembros, tareas: tareas, planes: planes,
       libroUrl: me.rol === 'jefe' ? ss.getUrl() : '',
@@ -352,7 +393,13 @@ function instalarActivador() {
 }
 
 function cadaHora() {
-  var ss = libro();
+  var props0 = PropertiesService.getScriptProperties();
+  var ids = (props0.getProperty('LIBRO_ID') ? ['principal'] : []).concat(Object.keys(equiposExtra()));
+  ids.forEach(function (id) { try { cadaHoraEquipo(id); } catch (e) { console.error('Equipo ' + id + ': ' + e); } });
+}
+
+function cadaHoraEquipo(eqId) {
+  var ss = libro(eqId);
   var cfg = leerConfig(ss);
   var ahora = new Date();
   var hora = Number(Utilities.formatDate(ahora, TZ, 'H'));
@@ -362,8 +409,9 @@ function cadaHora() {
   if (hora !== Number(cfg.horaPlan || 9)) return;
   if (String(cfg.dias || '').split(',').map(Number).indexOf(dia) < 0) return;
   var hoy = hoyLima();
-  if (props.getProperty('AVISO_' + hoy)) return;
-  props.setProperty('AVISO_' + hoy, '1');
+  var clave = 'AVISO_' + (eqId === 'principal' ? '' : eqId + '_') + hoy;
+  if (props.getProperty(clave)) return;
+  props.setProperty(clave, '1');
   recordatorio(ss, cfg, hoy);
 }
 
