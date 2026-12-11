@@ -675,6 +675,15 @@ const listasPersona = (hoyL, prox, hechas) => `
   ${prox.length ? seccion('Próximos', prox.length, lista(prox, '', { sinMover: true }), { icono: 'calendario' }) : ''}
   ${hechas.length ? seccion('Hechos (7 días)', hechas.length, lista(hechas, ''), { icono: 'check', color: 'verde' }) : ''}`;
 
+/** Mensaje de invitación (WhatsApp), con el nombre del equipo o proyecto. */
+function mensajeInvitacion(cfg = EQ.configEquipo()) {
+  const equipo = cfg.nombreEquipo && cfg.nombreEquipo !== 'Mi equipo' ? cfg.nombreEquipo : '';
+  return `Hola, te invito a unirte al equipo${equipo ? ` *${equipo}*` : ''} en Control para registrar nuestros pendientes del día.\n\n`
+    + `1. Abre este enlace en tu celular: ${EQ.enlaceInvitacion()}\n`
+    + `2. Toca "Continuar con Google" con tu Gmail y luego "Unirme".\n\n`
+    + `Cada mañana carga tus pendientes${equipo ? ` de ${equipo}` : ''} antes de las ${cfg.horaPlan}:00. ¡Gracias!`;
+}
+
 // ============================================================
 //  MIEMBROS Y CONFIGURACIÓN (jefe)
 // ============================================================
@@ -696,8 +705,8 @@ export function vistaMiembros() {
   ${estadoSyncHtml()}
   <section class="seccion eq-invitar"><h3 class="seccion-tit">${ic('enviar')}Invitar a tu equipo</h3>
     <p class="nota">Envía este enlace a tus ingenieros. Lo abren en el celular, entran con su Google y te llega la solicitud aquí para aprobarla (o agrégalos antes por correo y entran directo).</p>
-    <div class="eq-enlace"><input readonly value="${esc(EQ.enlaceInvitacion())}" aria-label="Enlace de invitación"><button class="btn" data-copiar>${ic('copiar')} Copiar</button>
-    <a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Hola, vamos a registrar nuestros pendientes del día en Control. Entra aquí con tu cuenta de Google y cada mañana carga tus pendientes antes de las ${cfg.horaPlan}:00: ${EQ.enlaceInvitacion()}`)}">WhatsApp</a></div>
+    <div class="eq-enlace"><input readonly value="${esc(EQ.enlaceInvitacion())}" aria-label="Enlace de invitación"><button class="btn" data-copiar title="Copia el mensaje con el enlace">${ic('copiar')} Copiar mensaje</button>
+    <a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(mensajeInvitacion(cfg))}">WhatsApp</a></div>
   </section>
   ${sol.length ? `<section class="seccion"><h3 class="seccion-tit">${ic('usuario')}Solicitudes<span class="contador rojo">${sol.length}</span></h3>
     ${sol.map((m) => `<div class="cta-fila"><span class="cta-info"><span><b>${esc(m.nombre)}</b></span><small>${esc(m.id)} · ${esc(hace(m.creado))}</small></span>
@@ -726,7 +735,7 @@ export function vistaMiembros() {
     titulo: 'Miembros', html,
     montar(el) {
       el.querySelector('[data-eq-sync]')?.addEventListener('click', alTocarSync);
-      el.querySelector('[data-copiar]').onclick = () => copiar(EQ.enlaceInvitacion());
+      el.querySelector('[data-copiar]').onclick = () => copiar(mensajeInvitacion(cfg));
       el.querySelector('[data-agregar]').onclick = () => editarMiembro(null);
       el.querySelectorAll('[data-editar]').forEach((b) => b.onclick = () => editarMiembro(b.dataset.editar));
       el.querySelectorAll('[data-aprobar]').forEach((b) => b.onclick = () => editarMiembro(b.dataset.aprobar, { aprobar: true }));
@@ -783,7 +792,7 @@ function editarMiembro(id, op = {}) {
 // ============================================================
 export function vistaUnirse(q = {}) {
   // Recordar la invitación: si instala la app o entra con Google desde otra pantalla, se retoma sola
-  if (q.u) localStorage.setItem('control.invitacion', JSON.stringify({ u: q.u, e: q.e || '', j: q.j || '' }));
+  if (q.u) localStorage.setItem('control.invitacion', JSON.stringify({ u: q.u, e: q.e || '', j: q.j || '', n: q.n || '' }));
   const url = q.u || '';
   const jefe = q.j || 'Tu jefe';
   const logueado = store.config().modo === 'google' && store.config().googleEmail;
@@ -791,7 +800,7 @@ export function vistaUnirse(q = {}) {
   <div class="bienvenida eq-unirse">
     <div class="bv-cab"><img src="icons/icon-192.png" width="40" height="40" alt=""><span>Control</span></div>
     <div class="bv-hero">
-      <h1>${esc(jefe)} te invitó a <em>su equipo</em></h1>
+      <h1>${esc(jefe)} te invitó a ${q.n ? `<em>${esc(q.n)}</em>` : '<em>su equipo</em>'}</h1>
       <p>Cada mañana registras tus pendientes del día; tu jefe ve el avance del equipo y te asigna tareas. Tus datos personales quedan en tu propio Google Drive.</p>
       ${url ? `<button class="bv-google" data-unirme>${ic('usuario')} ${logueado ? `Unirme como ${esc(store.config().googleEmail)}` : 'Continuar con Google'}</button>` : '<p class="rojo">El enlace está incompleto. Pide a tu jefe que te lo envíe de nuevo.</p>'}
       <p class="bv-estado" data-msg></p>

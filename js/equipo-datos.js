@@ -436,7 +436,8 @@ function programar() {
 export function enlaceInvitacion() {
   const base = location.origin + location.pathname;
   const eq = actual()?.eq || '';
-  return `${base}#/unirse?u=${encodeURIComponent(cfg().url || '')}${eq ? `&e=${encodeURIComponent(eq)}` : ''}&j=${encodeURIComponent((nombreDe(miEmail()) || '').split(' ')[0])}`;
+  const nombreEq = configEquipo().nombreEquipo !== 'Mi equipo' ? configEquipo().nombreEquipo : '';
+  return `${base}#/unirse?u=${encodeURIComponent(cfg().url || '')}${eq ? `&e=${encodeURIComponent(eq)}` : ''}&j=${encodeURIComponent((nombreDe(miEmail()) || '').split(' ')[0])}${nombreEq ? `&n=${encodeURIComponent(nombreEq)}` : ''}`;
 }
 
 /**
